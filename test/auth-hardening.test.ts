@@ -29,7 +29,8 @@ test("concurrent wrong passwords cannot exceed the login limit", { timeout: 30_0
   t.after(async () => {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-    await rm(root, { recursive: true, force: true });
+    // Login handlers log without awaiting; retry while those writes settle.
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   const post = (route: string, body: unknown) => fetch(`${base}${route}`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
