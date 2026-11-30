@@ -14,7 +14,12 @@ ENV NODE_ENV=production \
     CONFIG_DIR=/config \
     LOG_DIR=/logs
 WORKDIR /app
-RUN addgroup -S app && adduser -S -G app app
+# Pick up Alpine security fixes released after the base image, and drop the package
+# managers bundled with the Node image: the app never runs them.
+RUN apk upgrade --no-cache \
+    && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx \
+       /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* \
+    && addgroup -S app && adduser -S -G app app
 COPY --from=build --chown=app:app /app/node_modules ./node_modules
 COPY --from=build --chown=app:app /app/dist ./dist
 COPY --from=build /opt/homelab-ca /opt/homelab-ca

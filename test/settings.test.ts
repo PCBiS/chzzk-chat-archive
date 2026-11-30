@@ -56,7 +56,7 @@ test("rejects invalid global crawler intervals", async () => {
   );
 });
 
-test("returns stored credentials for the authenticated read-only settings view", async () => {
+test("reports whether credentials are stored without returning their values", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "chzzk-settings-"));
   const publicSettings = await updateSettings(root, {
     streamers: [{ channelId: "channel_123", name: "테스트 스트리머", enabled: true }],
@@ -65,10 +65,9 @@ test("returns stored credentials for the authenticated read-only settings view",
   assert.equal(publicSettings.streamers[0]?.enabled, true);
   assert.deepEqual(publicSettings.credentials, {
     nidAutConfigured: true,
-    nidSesConfigured: true,
-    NID_AUT: "secret-aut",
-    NID_SES: "secret-ses"
+    nidSesConfigured: true
   });
+  assert.equal(JSON.stringify(publicSettings).includes("secret-"), false);
   assert.equal((await readFile(path.join(root, "credentials.json"), "utf8")).includes("secret-aut"), true);
   assert.deepEqual(await readPublicSettings(root), publicSettings);
 });
@@ -87,9 +86,7 @@ test("preserves credentials on blank update and supports explicit clearing", asy
   const cleared = await updateSettings(root, { streamers: [], credentials: { clear: true } });
   assert.deepEqual(cleared.credentials, {
     nidAutConfigured: false,
-    nidSesConfigured: false,
-    NID_AUT: "",
-    NID_SES: ""
+    nidSesConfigured: false
   });
 });
 

@@ -4,7 +4,7 @@
 
 이 프로젝트의 초기 프로토타입 설계, 구현 및 문서 작성에는 OpenAI Codex를 사용했습니다.
 
-버전별 변경 내역은 [GitHub Releases](https://github.com/PCBiS/chzzk-chat-archive/releases)에서 확인하세요. [0.7.3 릴리스 노트](https://github.com/PCBiS/chzzk-chat-archive/releases/tag/v0.7.3).
+버전별 변경 내역은 [GitHub Releases](https://github.com/PCBiS/chzzk-chat-archive/releases)에서 확인하세요. [0.7.4 릴리스 노트](https://github.com/PCBiS/chzzk-chat-archive/releases/tag/v0.7.4).
 
 ## 제공 기능
 
@@ -84,7 +84,7 @@ ports:
 
 업데이트 전 설정·채팅 자료·압축 상태 DB·검색 DB의 일관된 백업을 보관하세요. 컨테이너를 재생성하면 메모리 로그인 세션이 종료됩니다. 업데이트별 변경 사항과 호환성 안내는 [Releases](https://github.com/PCBiS/chzzk-chat-archive/releases)를 참고하세요.
 
-쿠키가 없어도 공개 채팅은 동작할 수 있으나 인증이 필요한 채널에서는 제한될 수 있습니다. 쿠키 원문은 로그인한 관리자 설정 화면에서 읽기 전용으로 표시되며, 응답은 캐시하지 않습니다. 설정 자체는 Docker의 `chzzk-config` 볼륨에 보관됩니다.
+쿠키가 없어도 공개 채팅은 동작할 수 있으나 인증이 필요한 채널에서는 제한될 수 있습니다. 저장된 쿠키 값은 웹으로 다시 내보내지 않습니다. 설정 화면에는 저장 여부만 표시되며, 바꿀 때만 새 값을 입력합니다(빈칸은 기존 값 유지). 설정 자체는 Docker의 `chzzk-config` 볼륨에 보관됩니다.
 
 운영 로그는 `/logs`에 `system`, `crawler`, `auth`, `settings`, `files` 항목별로 저장됩니다. 한국 날짜 기준으로 매일 새 JSONL 파일을 사용하고 7일을 초과한 파일은 `.jsonl.gz`로 압축합니다. 웹의 **운영 로그** 메뉴에서만 목록, 다운로드, 레벨·내용 필터와 이벤트 집계를 확인할 수 있습니다. 쿠키, 비밀번호 및 채팅 본문은 운영 로그에 기록하지 않습니다.
 
@@ -135,11 +135,15 @@ data/
 - 운영 로그 API는 `/logs` 안의 `.jsonl`, `.jsonl.gz` 파일만 조회·다운로드·분석합니다.
 - 컨테이너는 non-root, read-only root filesystem, capability 제거로 실행됩니다.
 - 관리 화면을 인터넷에 직접 노출하지 말고 HTTPS 리버스 프록시나 VPN 뒤에서 사용하세요.
+- 리버스 프록시 뒤에서는 `TRUST_PROXY=true`로 실행하세요. 이때 앱은 프록시가 넘긴 `X-Forwarded-For`로 접속 IP를 판단하고(로그인 시도 제한·운영 로그), 세션 쿠키에 `Secure`를 붙입니다. 프록시는 `X-Forwarded-For`와 `X-Forwarded-Proto: https`를 넘겨야 합니다. 이 값이 없으면 로그인 쿠키가 발급되지 않습니다. 앱은 `X-Forwarded-For`의 마지막 값을 접속 IP로 쓰므로, 프록시가 그 자리에 실제 TCP 접속 주소를 넣어야 합니다. 프록시가 클라이언트가 보낸 `X-Forwarded-For`를 믿고 접속 주소를 바꾸는 설정(nginx `real_ip` 등)이면 접속 IP를 꾸며 로그인 제한을 피할 수 있습니다. 프록시 없이 직접 접속하는 경우에는 켜지 마세요.
+- 관리자 로그인은 접속 IP마다 15분에 5번까지 실패할 수 있습니다.
+- 내부 오류(파일 시스템·DB)의 원문은 웹 응답에 담지 않고 운영 로그에만 남깁니다.
 
 ## 세션 보안 정책
 
 - 로그인 쿠키는 만료 시각을 저장하지 않는 브라우저 세션 쿠키입니다. 일반적으로 브라우저를 종료하면 로그인 쿠키가 삭제됩니다.
 - 서버 세션은 의도적으로 메모리에만 저장하므로 컨테이너를 재시작하면 모든 관리자가 로그아웃됩니다.
+- 브라우저를 열어 두어도 서버 세션은 12시간 동안 요청이 없거나 로그인 후 7일이 지나면 끝납니다.
 - 공용 PC에서는 브라우저 종료에만 의존하지 말고 관리 화면의 로그아웃 버튼을 사용하세요.
 
 ## 현재 프로토타입의 한계

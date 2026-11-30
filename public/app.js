@@ -17,7 +17,7 @@ const state = {
   settingsLoaded: false,
   bulkDeleteMode: false,
   credentialsEditing: false,
-  savedCredentials: { NID_AUT: "", NID_SES: "" }
+  savedCredentials: { NID_AUT: false, NID_SES: false }
 };
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
@@ -470,14 +470,22 @@ function renderCredentialStatus(credentials, validation) {
   $("#credential-status").innerHTML = chips.join("");
 }
 
+// The server never sends stored cookie values back; the form only knows whether each one is set.
+function credentialPlaceholder(name, stored, editing) {
+  if (!stored) return `${name} 입력`;
+  return editing ? `새 ${name} (비우면 저장된 값 유지)` : "저장됨 (값은 표시하지 않음)";
+}
+
 function setCredentialsEditing(enabled, { restore = false } = {}) {
   const hasStoredCredentials = Boolean(state.savedCredentials.NID_AUT || state.savedCredentials.NID_SES);
   state.credentialsEditing = hasStoredCredentials ? enabled : true;
   if (restore) {
-    $("#nid-aut").value = state.savedCredentials.NID_AUT;
-    $("#nid-ses").value = state.savedCredentials.NID_SES;
+    $("#nid-aut").value = "";
+    $("#nid-ses").value = "";
     $("#clear-credentials").checked = false;
   }
+  $("#nid-aut").placeholder = credentialPlaceholder("NID_AUT", state.savedCredentials.NID_AUT, state.credentialsEditing);
+  $("#nid-ses").placeholder = credentialPlaceholder("NID_SES", state.savedCredentials.NID_SES, state.credentialsEditing);
   $("#nid-aut").readOnly = !state.credentialsEditing;
   $("#nid-ses").readOnly = !state.credentialsEditing;
   $("#nid-aut").disabled = $("#clear-credentials").checked;
@@ -486,7 +494,7 @@ function setCredentialsEditing(enabled, { restore = false } = {}) {
   $("#cancel-edit-credentials").classList.toggle("hidden", !hasStoredCredentials || !state.credentialsEditing);
   $("#clear-credentials-control").classList.toggle("hidden", !hasStoredCredentials);
   $("#credential-help").textContent = hasStoredCredentials && !state.credentialsEditing
-    ? "현재 저장된 쿠키입니다. 값을 변경하려면 편집하기를 누르세요."
+    ? "쿠키가 저장되어 있습니다. 보안을 위해 값은 화면에 표시하지 않습니다. 바꾸려면 편집하기를 누르세요."
     : "설정 저장 및 적용을 누르면 CHZZK 로그인 여부를 검증한 뒤 저장합니다.";
 }
 
@@ -513,14 +521,14 @@ function renderSettings(settings, { preserveCredentialInputs = false } = {}) {
   updateCrawlerRateWarning();
   renderCredentialStatus(settings.credentials, settings.credentialValidation);
   state.savedCredentials = {
-    NID_AUT: settings.credentials.NID_AUT || "",
-    NID_SES: settings.credentials.NID_SES || ""
+    NID_AUT: Boolean(settings.credentials.nidAutConfigured),
+    NID_SES: Boolean(settings.credentials.nidSesConfigured)
   };
   if (!preserveCredentialInputs) {
     state.credentialsEditing = !(settings.credentials.nidAutConfigured || settings.credentials.nidSesConfigured);
   }
-  $("#nid-aut").value = credentialDraft?.nidAut ?? state.savedCredentials.NID_AUT;
-  $("#nid-ses").value = credentialDraft?.nidSes ?? state.savedCredentials.NID_SES;
+  $("#nid-aut").value = credentialDraft?.nidAut ?? "";
+  $("#nid-ses").value = credentialDraft?.nidSes ?? "";
   $("#clear-credentials").checked = credentialDraft?.clear || false;
   setCredentialsEditing(state.credentialsEditing);
   $("#settings-message").textContent = "";

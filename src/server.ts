@@ -24,6 +24,8 @@ declare module "express-session" {
     authenticated?: boolean;
     username?: string;
     csrf?: string;
+    loggedInAt?: number;
+    lastSeenAt?: number;
   }
 }
 
@@ -45,6 +47,31 @@ interface ServerOptions {
 }
 
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+const LOGIN_LIMIT = 5;
+const LOGIN_WINDOW_MS = 15 * 60_000;
+/** A session ends after this much inactivity, or this long after login, even if the browser keeps the cookie. */
+export const SESSION_IDLE_MS = 12 * 60 * 60_000;
+export const SESSION_ABSOLUTE_MS = 7 * 24 * 60 * 60_000;
+
+function pruneLoginAttempts(now: number) {
+  if (loginAttempts.size < 1000) return;
+  for (const [key, attempt] of loginAttempts) if (attempt.resetAt <= now) loginAttempts.delete(key);
+}
+
+export function sessionExpired(session: { loggedInAt?: number; lastSeenAt?: number }, now: number) {
+  const loggedInAt = session.loggedInAt ?? 0;
+  const lastSeenAt = session.lastSeenAt ?? loggedInAt;
+  return now - lastSeenAt > SESSION_IDLE_MS || now - loggedInAt > SESSION_ABSOLUTE_MS;
+}
+
+/** Node system and SQLite errors carry a code and may include internal paths; never send their text to the client. */
+export function clientErrorMessage(error: unknown) {
+  if (!(error instanceof Error)) return "요청 처리 중 오류가 발생했습니다.";
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === "ENOENT") return "요청한 항목을 찾을 수 없습니다.";
+  if (typeof code === "string") return "요청 처리 중 오류가 발생했습니다.";
+  return error.message;
+}
 
 export function sessionCookie(secure: boolean) {
   return {
@@ -84,6 +111,24 @@ export function createServer(options: ServerOptions) {
       cookie: sessionCookie(options.trustProxy)
     })
   );
+
+  // Server-side expiry: the cookie itself stays a browser-session cookie.
+  app.use((request, response, next) => {
+    if (!request.session.authenticated) return next();
+    const now = Date.now();
+    if (sessionExpired(request.session, now)) {
+      const username = request.session.username;
+      // regenerate() drops the stored session and gives the request a fresh, unauthenticated one.
+      return request.session.regenerate((error) => {
+        if (error) return next(error);
+        void options.logger.log("auth", "info", "session_expired", "관리자 세션이 만료되었습니다.", { username, ip: request.ip });
+        next();
+      });
+    }
+    // Touch at most once a minute so idle tracking does not rewrite the session on every request.
+    if (!request.session.lastSeenAt || now - request.session.lastSeenAt > 60_000) request.session.lastSeenAt = now;
+    next();
+  });
 
   const requireAuth = (request: Request, response: Response, next: NextFunction) => {
     if (!request.session.authenticated) return response.status(401).json({ error: "로그인이 필요합니다." });
@@ -137,30 +182,34 @@ export function createServer(options: ServerOptions) {
       }
     const key = request.ip || "unknown";
     const now = Date.now();
-    const attempt = loginAttempts.get(key);
-    if (attempt && attempt.resetAt > now && attempt.count >= 5) {
+    pruneLoginAttempts(now);
+    const previous = loginAttempts.get(key);
+    const attempt = previous && previous.resetAt > now ? previous : undefined;
+    if (attempt && attempt.count >= LOGIN_LIMIT) {
       void options.logger.log("auth", "warn", "login_rate_limited", "로그인 시도가 제한되었습니다.", {
         ip: request.ip
       });
       return response.status(429).json({ error: "로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요." });
     }
+    // Count the attempt before the (slow, asynchronous) password check so that
+    // concurrent requests cannot all pass the limit check at once.
+    loginAttempts.set(key, { count: (attempt?.count ?? 0) + 1, resetAt: now + LOGIN_WINDOW_MS });
     const username = typeof request.body?.username === "string" ? request.body.username : "";
     if (!(await verifyAdmin(options.configDir, username, request.body?.password))) {
       void options.logger.log("auth", "warn", "login_failed", "관리자 로그인에 실패했습니다.", {
         username,
         ip: request.ip
       });
-      loginAttempts.set(key, {
-        count: attempt && attempt.resetAt > now ? attempt.count + 1 : 1,
-        resetAt: now + 15 * 60_000
-      });
       return response.status(401).json({ error: "아이디 또는 비밀번호가 올바르지 않습니다." });
     }
     loginAttempts.delete(key);
     request.session.regenerate((error) => {
       if (error) return response.status(500).json({ error: "세션을 만들 수 없습니다." });
+      const loggedInAt = Date.now();
       request.session.authenticated = true;
       request.session.username = username;
+      request.session.loggedInAt = loggedInAt;
+      request.session.lastSeenAt = loggedInAt;
       request.session.csrf = randomBytes(24).toString("base64url");
       void options.logger.log("auth", "info", "login_succeeded", "관리자 로그인에 성공했습니다.", {
         username,
@@ -275,6 +324,11 @@ export function createServer(options: ServerOptions) {
           if (!["jsonl", "raw", "gzip"].includes(String(format))) throw new Error("다운로드 형식이 올바르지 않습니다.");
           if (format === "gzip" && resolved.encoding !== "gzip") throw new Error("압축 파일이 아닙니다.");
           const encoded = format === "gzip";
+          void options.logger.log("files", "info", "archive_downloaded", "채팅 아카이브를 다운로드했습니다.", {
+            username: request.session.username,
+            path: relative,
+            format: String(format)
+          });
           response.attachment(path.basename(relative) + (encoded ? ".gz" : ""));
           response.type(encoded ? "application/gzip" : "application/x-ndjson");
           const source = createReadStream(resolved.physicalPath);
@@ -478,14 +532,14 @@ export function createServer(options: ServerOptions) {
   app.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {
     if (response.headersSent) { response.destroy(error instanceof Error ? error : undefined); return; }
     const message = error instanceof Error ? error.message : "요청 처리 중 오류가 발생했습니다.";
-    const status = message.includes("ENOENT") ? 404 : 400;
+    const status = (error as NodeJS.ErrnoException)?.code === "ENOENT" || message.includes("ENOENT") ? 404 : 400;
     void options.logger.log("system", "error", "request_failed", "웹 요청 처리에 실패했습니다.", {
       method: _request.method,
       path: _request.path,
       status,
       message
     });
-    response.status(status).json({ error: message });
+    response.status(status).json({ error: clientErrorMessage(error) });
   });
   return app;
 }

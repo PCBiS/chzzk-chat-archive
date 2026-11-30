@@ -21,8 +21,6 @@ export interface PublicSettings {
   credentials: {
     nidAutConfigured: boolean;
     nidSesConfigured: boolean;
-    NID_AUT: string;
-    NID_SES: string;
   };
   credentialValidation?: {
     ok: true;
@@ -140,9 +138,7 @@ export async function readPublicSettings(configDir: string): Promise<PublicSetti
     crawler,
     credentials: {
       nidAutConfigured: Boolean(credentials.NID_AUT),
-      nidSesConfigured: Boolean(credentials.NID_SES),
-      NID_AUT: credentials.NID_AUT || "",
-      NID_SES: credentials.NID_SES || ""
+      nidSesConfigured: Boolean(credentials.NID_SES)
     }
   };
 }
@@ -256,9 +252,7 @@ export async function updateSettings(configDir: string, input: SettingsUpdate): 
     crawler,
     credentials: {
       nidAutConfigured: Boolean(credentials.NID_AUT),
-      nidSesConfigured: Boolean(credentials.NID_SES),
-      NID_AUT: credentials.NID_AUT || "",
-      NID_SES: credentials.NID_SES || ""
+      nidSesConfigured: Boolean(credentials.NID_SES)
     },
     ...(credentialValidation ? { credentialValidation } : {})
   };
